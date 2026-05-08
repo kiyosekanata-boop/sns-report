@@ -433,16 +433,24 @@ function renderResult(r){
       + '</div></div>';
   }
 
-  function postCard(p, i, type) {
-    const isTop = type === 'top';
-    const color = isTop ? 'var(--good)' : 'var(--bad)';
-    const label = isTop ? 'TOP' : 'ワースト';
-    const factorLabel = isTop ? '＜成功要因＞' : '＜失敗要因＞';
-    const factors = isTop ? (p.success_factors||[]) : (p.fail_factors||[]);
-    const nums = ['①','②','③'];
-    return '<div style="padding:12px 14px;background:var(--surface2);border-radius:8px;margin-bottom:8px;border-left:3px solid ' + color + '">'
-      + '<div style="font-size:10px;color:' + color + ';font-weight:700;margin-bottom:4px">' + label + (i+1) + '</div>'
-      + '<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">※投稿添付</div>'
+  // 投稿ごとの画像・URL管理
+  var postImages = {};
+  var postUrls = {};
+
+  function postId(mediaType, rank, isTop) {
+    return mediaType + '_' + (isTop ? 'top' : 'worst') + '_' + rank;
+  }
+
+  function postCard(p, i, type, mediaType) {
+    var isTop = type === 'top';
+    var color = isTop ? 'var(--good)' : 'var(--bad)';
+    var label = isTop ? 'TOP' : 'ワースト';
+    var factorLabel = isTop ? '＜成功要因＞' : '＜失敗要因＞';
+    var factors = isTop ? (p.success_factors||[]) : (p.fail_factors||[]);
+    var nums = ['①','②','③'];
+    var pid = postId(mediaType, i+1, isTop);
+
+    var factorsHtml = '<div id="post_factors_' + pid + '">'
       + '<div style="font-size:11px;color:' + (isTop ? 'var(--accent)' : color) + ';font-weight:700;margin-bottom:4px">' + factorLabel + '</div>'
       + factors.map(function(f,fi){ return '<div style="font-size:12px;margin-bottom:3px;padding-left:8px">' + nums[fi] + '：' + f + '</div>'; }).join('')
       + '<div style="margin-top:8px;padding:6px 10px;background:var(--bg);border-radius:6px">'
@@ -450,7 +458,110 @@ function renderResult(r){
       + '<div style="font-size:12px">' + (p.key_factor||'') + '</div>'
       + '<div style="font-size:11px;color:var(--text-muted);margin-top:3px">' + (p.key_reason||'') + '</div>'
       + '</div></div>';
+
+    var uploadHtml = '<div id="upload_area_' + pid + '" style="display:none;margin-top:10px;padding:10px;background:var(--bg);border-radius:8px;border:1px dashed var(--border)">'
+      + '<div style="font-size:10px;color:var(--accent);font-weight:700;margin-bottom:6px">📸 スクショ＆URL入力</div>'
+      + '<input type="text" placeholder="投稿のURL（任意）" class="post-url-input" data-pid="' + pid + '" style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:5px 8px;outline:none;margin-bottom:8px"/>'
+      + '<div id="screenshots_' + pid + '" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>'
+      + '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 10px;background:var(--surface2);border-radius:6px;border:1px solid var(--border);font-size:11px;color:var(--text-muted);margin-bottom:8px">'
+      + '📎 スクショを追加（何枚でもOK）'
+      + '<input type="file" accept="image/*" multiple class="post-file-input" data-pid="' + pid + '" style="display:none"/>'
+      + '</label>'
+      + '<button class="regen-btn" data-pid="' + pid + '" data-media="' + mediaType + '" data-idx="' + i + '" data-type="' + type + '" style="width:100%;background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;border-radius:7px;color:white;font-size:11px;font-weight:700;padding:8px;cursor:pointer">🔍 画像を見て考察を再生成</button>'
+      + '</div>';
+
+    return '<div id="post_card_' + pid + '" style="padding:12px 14px;background:var(--surface2);border-radius:8px;margin-bottom:8px;border-left:3px solid ' + color + '">'
+      + '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">'
+      + '<div style="font-size:10px;color:' + color + ';font-weight:700">' + label + (i+1) + '</div>'
+      + '<button class="toggle-upload-btn" data-target="upload_area_' + pid + '" style="background:var(--surface);border:1px solid var(--border);border-radius:5px;color:var(--accent);font-size:10px;padding:3px 8px;cursor:pointer;font-family:inherit">📸 スクショで再考察</button>'
+      + '</div>'
+      + '<div style="font-size:11px;color:var(--text-muted);margin-bottom:8px">※投稿添付</div>'
+      + factorsHtml
+      + uploadHtml
+      + '</div>';
   }
+
+  function addScreenshots(pid, files) {
+    if (!postImages[pid]) postImages[pid] = [];
+    var container = document.getElementById('screenshots_' + pid);
+    Array.from(files).forEach(function(file) {
+      var reader = new FileReader();
+      reader.onload = function(e) {
+        var b64 = e.target.result.split(',')[1];
+        postImages[pid].push({base64: b64, type: file.type});
+        var img = document.createElement('img');
+        img.src = e.target.result;
+        img.style.cssText = 'width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid var(--border)';
+        container.appendChild(img);
+      };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  async function regenPostAnalysis(pid, mediaType, idx, type) {
+    var btn = document.querySelector('.regen-btn[data-pid="' + pid + '"]');
+    var origText = btn.textContent;
+    btn.textContent = '⏳ 生成中...'; btn.disabled = true;
+
+    var images = postImages[pid] || [];
+    var url = postUrls[pid] || '';
+    var isTop = type === 'top';
+    var label = isTop ? 'TOP' + (idx+1) : 'ワースト' + (idx+1);
+    var mediaLabel = mediaType === 'reel' ? 'リール' : 'フィード';
+    var base = data.curr || data.prev;
+    var srcList = isTop
+      ? (mediaType === 'reel' ? (base && base.reel_top3) : (base && base.feed_top3))
+      : (mediaType === 'reel' ? (base && base.reel_worst3) : (base && base.feed_worst3));
+    var postData = (srcList && srcList[idx]) ? srcList[idx] : {};
+
+    var msgContent = [{
+      type: 'text',
+      text: 'あなたはSNS運用のプロです。以下の' + mediaLabel + '投稿（' + label + '）のスクリーンショットを見て、' + (isTop ? '成功' : '失敗') + '要因を分析してください。\n\n'
+        + '投稿タイトル：' + (postData.title||'不明') + '\nリーチ数：' + (postData.reach||'不明') + '\nENG数：' + (postData.eng||'不明') + '\nENG率：' + (postData.eng_rate||'不明') + '\n'
+        + (url ? 'URL：' + url + '\n' : '')
+        + '\n添付画像はテロップごとのスクリーンショットです。動画の流れ・デザイン・テキストを読み取って具体的に分析してください。\n\n'
+        + '以下のJSON形式のみで返答（マークダウン不要）：\n'
+        + (isTop
+          ? '{"success_factors":["成功要因①（画像から具体的に）","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}'
+          : '{"fail_factors":["失敗要因①（画像から具体的に）","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}')
+    }];
+    images.forEach(function(img) {
+      msgContent.push({type: 'image', source: {type: 'base64', media_type: img.type, data: img.base64}});
+    });
+
+    try {
+      var res = await fetch('https://api.anthropic.com/v1/messages', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({model: 'claude-sonnet-4-20250514', max_tokens: 1000, messages: [{role: 'user', content: msgContent}]})
+      });
+      var d = await res.json();
+      var raw = (d.content||[]).map(function(b){return b.text||'';}).join('');
+      var result = JSON.parse(raw.replace(/```json|```/g,'').trim());
+      var factorsEl = document.getElementById('post_factors_' + pid);
+      var nums = ['①','②','③'];
+      var isTopR = type === 'top';
+      var factorLabelR = isTopR ? '＜成功要因＞' : '＜失敗要因＞';
+      var factorsR = isTopR ? (result.success_factors||[]) : (result.fail_factors||[]);
+      var colorR = isTopR ? 'var(--accent)' : 'var(--bad)';
+      factorsEl.innerHTML = '<div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:4px">✅ 画像を見て再生成済み</div>'
+        + '<div style="font-size:11px;color:' + colorR + ';font-weight:700;margin-bottom:4px">' + factorLabelR + '</div>'
+        + factorsR.map(function(f,fi){ return '<div style="font-size:12px;margin-bottom:3px;padding-left:8px">' + nums[fi] + '：' + f + '</div>'; }).join('')
+        + '<div style="margin-top:8px;padding:6px 10px;background:var(--bg);border-radius:6px">'
+        + '<div style="font-size:10px;color:var(--accent3);font-weight:700;margin-bottom:2px">＜重要要因＞</div>'
+        + '<div style="font-size:12px">' + (result.key_factor||'') + '</div>'
+        + '<div style="font-size:11px;color:var(--text-muted);margin-top:3px">' + (result.key_reason||'') + '</div>'
+        + '</div>';
+      btn.textContent = '✅ 再生成完了';
+    } catch(e) {
+      btn.textContent = '⚠️ エラー';
+      console.error(e);
+    } finally {
+      btn.disabled = false;
+      setTimeout(function(){ if(btn.textContent !== '✅ 再生成完了') btn.textContent = origText; }, 3000);
+    }
+  }
+
 
   var reelHtml = '';
   if (r.posts && (r.posts.reel_top3 && r.posts.reel_top3.length || (data.curr||data.prev) && (data.curr||data.prev).reel_no_data)) {
@@ -459,9 +570,9 @@ function renderResult(r){
       reelBody = '<div style="padding:16px;background:var(--surface2);border-radius:8px;text-align:center;color:var(--text-muted);font-size:13px">📭 当月はリール投稿がありませんでした</div>';
     } else {
       reelBody += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
-        + (r.posts.reel_top3||[]).map(function(p,i){ return postCard(p,i,'top'); }).join('') + '</div>';
+        + (r.posts.reel_top3||[]).map(function(p,i){ return postCard(p,i,'top','reel'); }).join('') + '</div>';
       reelBody += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
-        + (r.posts.reel_worst3||[]).map(function(p,i){ return postCard(p,i,'worst'); }).join('') + '</div>';
+        + (r.posts.reel_worst3||[]).map(function(p,i){ return postCard(p,i,'worst','reel'); }).join('') + '</div>';
       reelBody += competitorCard(r.posts && r.posts.reel_competitor, 'リール');
     }
     reelHtml = '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> 🎬 リール TOP3 / ワースト3 分析</h3><button class="copy-btn" onclick="copySection(\'sec_reel_posts\')">コピー</button></div><div class="result-card-body" id="sec_reel_posts">' + reelBody + '</div></div>';
@@ -471,9 +582,9 @@ function renderResult(r){
   if (r.posts && r.posts.feed_top3 && r.posts.feed_top3.length) {
     var feedBody = '';
     feedBody += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
-      + (r.posts.feed_top3||[]).map(function(p,i){ return postCard(p,i,'top'); }).join('') + '</div>';
+      + (r.posts.feed_top3||[]).map(function(p,i){ return postCard(p,i,'top','feed'); }).join('') + '</div>';
     feedBody += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
-      + (r.posts.feed_worst3||[]).map(function(p,i){ return postCard(p,i,'worst'); }).join('') + '</div>';
+      + (r.posts.feed_worst3||[]).map(function(p,i){ return postCard(p,i,'worst','feed'); }).join('') + '</div>';
     feedBody += competitorCard(r.posts && r.posts.feed_competitor, 'フィード');
     feedHtml = '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> 🖼 フィード TOP3 / ワースト3 分析</h3><button class="copy-btn" onclick="copySection(\'sec_feed_posts\')">コピー</button></div><div class="result-card-body" id="sec_feed_posts">' + feedBody + '</div></div>';
   }
@@ -536,6 +647,29 @@ function copySection(id){
     btn.textContent='✅ コピー完了';setTimeout(()=>btn.textContent='コピー',2000);
   });
 }
+
+// イベント委譲でpost関連のインタラクションを処理
+document.addEventListener('input', function(e) {
+  if (e.target.classList.contains('post-url-input')) {
+    var pid = e.target.dataset.pid;
+    postUrls[pid] = e.target.value;
+  }
+});
+document.addEventListener('change', function(e) {
+  if (e.target.classList.contains('post-file-input')) {
+    var pid = e.target.dataset.pid;
+    addScreenshots(pid, e.target.files);
+  }
+});
+document.addEventListener('click', function(e) {
+  if (e.target.classList.contains('regen-btn')) {
+    var pid = e.target.dataset.pid;
+    var mediaType = e.target.dataset.media;
+    var idx = parseInt(e.target.dataset.idx);
+    var type = e.target.dataset.type;
+    regenPostAnalysis(pid, mediaType, idx, type);
+  }
+});
 </script>
 </body>
 </html>
