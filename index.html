@@ -14,6 +14,11 @@ header{background:linear-gradient(135deg,#1a0a2e 0%,#0f0f13 60%);border-bottom:1
 .logo-mark{width:34px;height:34px;background:linear-gradient(135deg,var(--accent),var(--accent2));border-radius:9px;display:flex;align-items:center;justify-content:center;font-family:'Space Mono',monospace;font-size:13px;font-weight:700;color:white}
 header h1{font-size:15px;font-weight:700;background:linear-gradient(135deg,var(--accent),var(--accent2));-webkit-background-clip:text;-webkit-text-fill-color:transparent}
 header p{font-size:10px;color:var(--text-muted);margin-top:2px}
+.api-key-bar{background:var(--surface);border-bottom:1px solid var(--border);padding:8px 28px;display:flex;align-items:center;gap:10px}
+.api-key-bar label{font-size:10px;color:var(--text-muted);white-space:nowrap;font-weight:700}
+.api-key-bar input{flex:1;max-width:480px;background:var(--bg);border:1px solid var(--border);border-radius:7px;color:var(--text);font-family:'Space Mono',monospace;font-size:11px;padding:5px 10px;outline:none;transition:border-color .2s}
+.api-key-bar input:focus{border-color:var(--accent)}
+.api-key-status{font-size:10px;font-weight:700}
 .badge{background:linear-gradient(135deg,var(--accent),var(--accent2));color:white;font-size:9px;font-weight:700;padding:2px 7px;border-radius:10px;margin-left:6px;font-family:'Space Mono',monospace}
 .main{display:grid;grid-template-columns:320px 1fr;min-height:calc(100vh - 67px)}
 .sidebar{background:var(--surface);border-right:1px solid var(--border);padding:18px 16px;overflow-y:auto;display:flex;flex-direction:column;gap:14px}
@@ -103,6 +108,11 @@ textarea{resize:vertical;min-height:56px;line-height:1.6}
     <p>先月・今月のXLSXをアップロード → KPIシート + 数値表 + AI考察を自動生成</p>
   </div>
 </header>
+<div class="api-key-bar">
+  <label>🔑 Anthropic APIキー</label>
+  <input type="password" id="apiKey" placeholder="sk-ant-..." oninput="updateApiKeyStatus()"/>
+  <span class="api-key-status" id="apiKeyStatus" style="color:var(--text-muted)">未入力</span>
+</div>
 <div class="main">
   <aside class="sidebar">
     <div class="sidebar-title">📂 データ読み込み</div>
@@ -149,6 +159,11 @@ textarea{resize:vertical;min-height:56px;line-height:1.6}
       <div style="font-size:10px;color:var(--accent);font-weight:700;margin:8px 0 5px">ストーリーズ</div>
       <div class="field"><label>ストーリーズハイライト数（今月）</label><input type="number" id="kpi_story_curr" placeholder="例：1" onchange="refreshKpiCard()"/></div>
     </div>
+    <div class="section-card" id="competitorCard" style="display:none">
+      <h3>🏢 参考他社メモ</h3>
+      <div class="field"><label>参考他社情報（リール用）</label><textarea id="competitor_reel" placeholder="Notionからコピペしてください（アカウント名・URL・特徴など）" style="min-height:72px"></textarea></div>
+      <div class="field"><label>参考他社情報（フィード用）</label><textarea id="competitor_feed" placeholder="Notionからコピペしてください（アカウント名・URL・特徴など）" style="min-height:72px"></textarea></div>
+    </div>
     <div id="dataPreview" style="display:none">
       <div class="section-card">
         <h3>読み込みデータ確認</h3>
@@ -167,6 +182,159 @@ textarea{resize:vertical;min-height:56px;line-height:1.6}
 </div>
 <script>
 let data={prev:null,curr:null};
+var postImages={};
+var postUrls={};
+
+async function regenPostAnalysis(pid, mediaType, idx, type) {
+  var btn = document.querySelector('.regen-btn[data-pid="' + pid + '"]');
+  if (!btn) return;
+  var origText = btn.textContent;
+  btn.textContent = '⏳ 生成中...'; btn.disabled = true;
+  var images = postImages[pid] || [];
+  var url = postUrls[pid] || '';
+  var isTop = type === 'top';
+  var label = isTop ? 'TOP' + (idx+1) : 'ワースト' + (idx+1);
+  var mediaLabel = mediaType === 'reel' ? 'リール' : 'フィード';
+  var base = data.curr || data.prev;
+  var srcList = isTop
+    ? (mediaType === 'reel' ? (base && base.reel_top3) : (base && base.feed_top3))
+    : (mediaType === 'reel' ? (base && base.reel_worst3) : (base && base.feed_worst3));
+  var postData = (srcList && srcList[idx]) ? srcList[idx] : {};
+  var msgContent = [{
+    type: 'text',
+    text: 'あなたはSNS運用のプロです。以下の' + mediaLabel + '投稿（' + label + '）のスクリーンショットを見て、' + (isTop ? '成功' : '失敗') + '要因を分析してください。\n\n'
+      + '投稿タイトル：' + (postData.title||'不明') + '\nリーチ数：' + (postData.reach||'不明') + '\nENG数：' + (postData.eng||'不明') + '\nENG率：' + (postData.eng_rate||'不明') + '\n'
+      + (url ? 'URL：' + url + '\n' : '')
+      + '\n添付画像はテロップごとのスクリーンショットです。動画の流れ・デザイン・テキストを読み取って具体的に分析してください。\n\n'
+      + '以下のJSON形式のみで返答（マークダウン不要）：\n'
+      + (isTop
+        ? '{"success_factors":["成功要因①（画像から具体的に）","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}'
+        : '{"fail_factors":["失敗要因①（画像から具体的に）","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}')
+  }];
+  images.forEach(function(img) {
+    msgContent.push({type:'image', source:{type:'base64', media_type:img.type, data:img.base64}});
+  });
+  try {
+    var apiKey = getApiKey();
+    if (!apiKey) {
+      btn.textContent = '⚠️ APIキー未入力';
+      btn.disabled = false;
+      setTimeout(function(){ btn.textContent = origText; }, 2500);
+      showPasteHint('🔑 画面上部にAPIキーを入力してください');
+      return;
+    }
+    var res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+      body: JSON.stringify({model:'claude-sonnet-4-20250514', max_tokens:1000, messages:[{role:'user', content:msgContent}]})
+    });
+    var d = await res.json();
+    var raw = (d.content||[]).map(function(b){return b.text||'';}).join('');
+    var result = safeJsonParse(raw);
+    var factorsEl = document.getElementById('post_factors_' + pid);
+    var nums = ['①','②','③'];
+    var factorLabel = isTop ? '＜成功要因＞' : '＜失敗要因＞';
+    var factors = isTop ? (result.success_factors||[]) : (result.fail_factors||[]);
+    var color = isTop ? 'var(--accent)' : 'var(--bad)';
+    factorsEl.innerHTML = '<div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:4px">✅ 画像を見て再生成済み</div>'
+      + '<div style="font-size:11px;color:' + color + ';font-weight:700;margin-bottom:4px">' + factorLabel + '</div>'
+      + factors.map(function(f,fi){ return '<div style="font-size:12px;margin-bottom:3px;padding-left:8px">' + nums[fi] + '：' + f + '</div>'; }).join('')
+      + '<div style="margin-top:8px;padding:6px 10px;background:var(--bg);border-radius:6px">'
+      + '<div style="font-size:10px;color:var(--accent3);font-weight:700;margin-bottom:2px">＜重要要因＞</div>'
+      + '<div style="font-size:12px">' + (result.key_factor||'') + '</div>'
+      + '<div style="font-size:11px;color:var(--text-muted);margin-top:3px">' + (result.key_reason||'') + '</div>'
+      + '</div>';
+    btn.textContent = '✅ 再生成完了';
+  } catch(e) {
+    btn.textContent = '⚠️ エラー';
+    console.error(e);
+  } finally {
+    btn.disabled = false;
+    setTimeout(function(){ if(btn.textContent !== '✅ 再生成完了') btn.textContent = origText; }, 3000);
+  }
+}
+function addScreenshots(pid,files){
+  console.log('[addScreenshots] pid:',pid,'count:',files?files.length:0);
+  if(!postImages[pid])postImages[pid]=[];
+  var container=document.getElementById('screenshots_'+pid);
+  console.log('[addScreenshots] container:',container);
+  if(!container)return;
+  Array.from(files).forEach(function(file){
+    var reader=new FileReader();
+    reader.onload=function(e){
+      var b64=e.target.result.split(',')[1];
+      postImages[pid].push({base64:b64,type:file.type});
+      var img=document.createElement('img');
+      img.src=e.target.result;
+      img.style.cssText='width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid var(--border)';
+      container.appendChild(img);
+    };
+    reader.readAsDataURL(file);
+  });
+}
+function getApiKey(){return document.getElementById('apiKey').value.trim();}
+function getDemoResult(){
+  return{
+    area:{
+      good:["静岡県・愛知県が上位を占めており、商圏エリアのフォロワー比率が高く地域密着型の訴求効果が見られる","浜松市・静岡市など主要都市からの流入が多く、実店舗への来客につながりやすい層へのリーチが確認できる"],
+      bad:["東京・大阪など商圏外の比率がやや高く、サービス提供エリア外へのリーチが発生している傾向がある","隣接県（神奈川・岐阜）の比率が低く、商圏拡大の余地が残る"],
+      next:["ハッシュタグに「#浜松リノベ」「#静岡リフォーム」など地域名を必ず含める","地元施工事例を前面に出し「地域密着」を訴求して商圏内ユーザーの共感を高める","隣接エリア（神奈川・岐阜）向けに地名入り投稿を月1〜2本テスト配信する"]
+    },
+    follower:{
+      good:["フォロワー数が先月比+320増加し、フォロー施策の効果が数値に表れている","新規フォロワーの獲得数が安定しており、リーチ拡大につながっている"],
+      bad:["解除フォロワーが増加傾向にあり、既存フォロワーの満足度向上が課題","フォロワー増加ペースが目標リーチ数に対して不足している状況"],
+      next:["フォロー施策を継続しつつ、ターゲット層に近い同業他社フォロワーへのアプローチを強化","リテンション向上のためにストーリーズの投稿頻度を増やす","プロフィール文やハイライトを見直し、フォロー後の離脱を抑制する"]
+    },
+    reach:{
+      comment:"今月の合計リーチは先月比で増加傾向にある。リールが全体リーチの約60%を占めており、引き続きリール強化が最優先と考えられる。フィードはエンゲージメント率が高く、保存数の伸びが顕著。",
+      good:["リールの平均リーチが先月比で改善し、アルゴリズムへの露出増加が見られる","フィードの保存数が増加しており、後から見返される質の高いコンテンツへの評価が高まっている"],
+      bad:["一部リールで視聴維持率が低く、冒頭3秒の引きの強化が必要な状況","フィードの平均リーチにばらつきがあり、投稿テーマの統一が求められる"],
+      reel_next:["冒頭0〜3秒にテキストで結論を入れて視聴維持率を高める","BGMは週次トレンド曲を使用し、アルゴリズム流入を最大化する","投稿時間を19〜21時に統一してインプレッションを安定させる"],
+      feed_next:["保存される「まとめ系」投稿を月4本以上組み込む","フォント・カラーの統一でブランド認知を高める","CTA（保存してね）をキャプション末尾に必ず記載する"]
+    },
+    access:{
+      good:["プロフィールアクセス数が増加し、リーチからの流入率が改善している","リンククリック数が先月比で増加し、外部サイトへの誘導が機能している状況"],
+      bad:["プロフィールアクセス率（リーチ対比）がまだ低く、投稿内CTAの強化が必要","ストーリーズのリンククリックが少なく、スワイプアップの訴求が弱い可能性がある"],
+      next:["投稿キャプションに「プロフィールリンクへ」の一文を追加","ストーリーズで「詳しくはリンクから」の定型フォーマットを作成","プロフィール文のリンク先をLP or 問い合わせページに統一する"]
+    },
+    demographics:{
+      good:["主要ターゲット層である30〜44歳男性の比率が高く、商材との親和性が高い層へのリーチが確認できる","静岡県・愛知県など商圏エリアのフォロワー比率が高く、地域密着型の訴求効果が見られる"],
+      bad:["女性層へのリーチがやや低く、リフォーム検討における女性決裁者へのアプローチが弱い傾向がある","25歳以下の若年層比率が低く、将来的な顧客候補への認知拡大が課題"],
+      next:["女性向けにインテリア・内装デザイン系のビジュアルコンテンツを月2本追加","商圏外エリアからの流入を抑制するため、ハッシュタグを地域名入りに統一","ファミリー層を意識した「子育て×リノベ」テーマのリールを企画する"]
+    },
+    posts:{
+      reel_top3:[
+        {title:"【築30年】フルリノベで生まれ変わった...",success_factors:["ビフォーアフターの落差が大きく視聴者の興味を引きやすい","冒頭5秒で完成形を見せる構成が視聴維持率を高めた","施工事例という信頼感がプロフィールへの流入を促進"],key_factor:"ビフォーアフターの視覚的インパクト",key_reason:"リノベーション系コンテンツはビフォーアフターの落差が最もエンゲージメントを高める要因となる"},
+        {title:"キッチンを明るく！タイル張り替え...",success_factors:["日常に近いDIY感覚のテーマで共感を得やすい","施工時間・費用を字幕で明示し視聴者の疑問を先回り解消","おしゃれなBGMと編集テンポが最後まで視聴させる"],key_factor:"具体的な費用・時間の開示",key_reason:"ユーザーは「自分ごと化」できる情報を求めており、費用明示がその最短ルート"},
+        {title:"収納に困ったら見て！造作棚の作り方",success_factors:["「困った→解決」のストーリー構成で共感と保存を同時に獲得","ステップごとのテロップが分かりやすく最後まで視聴される","保存しやすい実用系コンテンツでアルゴリズム評価が高い"],key_factor:"保存を促す実用的コンテンツ設計",key_reason:"保存数はアルゴリズムで最重要視される指標であり、実用系コンテンツは保存率が高い"}
+      ],
+      reel_worst3:[
+        {title:"会社紹介・スタッフインタビュー...",fail_factors:["自社目線の内容でユーザーのメリットが伝わりにくい","冒頭に結論がなく視聴離脱が早い","BGMが統一感を欠きブランドイメージと乖離している"],key_factor:"ユーザーメリットの欠如",key_reason:"SNSユーザーは自分に有益な情報を求めており、企業紹介系は視聴維持率が低くなりやすい"},
+        {title:"施工事例紹介（写真スライド）",fail_factors:["静止画スライドのみでリール本来の動画体験を活かせていない","テキスト情報が少なく施工のポイントが伝わらない","ハッシュタグが汎用的すぎてターゲット外に流れている"],key_factor:"動画ならではの体験設計の不足",key_reason:"リールは動きと音で伝える媒体であり、写真スライドは競合リールに比べて不利"},
+        {title:"お客様の声・testimonial",fail_factors:["音声が聞き取りにくく字幕がないため視聴離脱が起きている","照明・画質が暗くプロフェッショナルな印象を損ねている","CTAがなくプロフィールへの誘導につながっていない"],key_factor:"技術品質（音・映像）の低さ",key_reason:"お客様の声は信頼獲得に有効だが、品質が低いと逆効果になる"}
+      ],
+      reel_competitor:{account_url:"https://www.instagram.com/reform_example/",genre:"リノベーション・工務店",similar_points:"施工事例・ビフォーアフター系コンテンツが中心",growth_reason:"毎週定期投稿でアルゴリズムへの露出を最大化、ビフォーアフターに費用を必ず明示して保存率を高めている",apply_points:"費用・工期を字幕で毎回明示する、投稿曜日・時間を固定して視聴者の習慣化を図る"},
+      feed_top3:[
+        {title:"リノベで変わる！before→after事例集",success_factors:["カルーセル形式で複数枚スワイプを促しエンゲージメントを獲得","ビジュアルの統一感がブランド認知を向上させている","保存して後で見返したくなる実例集フォーマット"],key_factor:"カルーセルによるスワイプ誘導",key_reason:"フィードはカルーセル形式がアルゴリズム上有利で、スワイプ数がエンゲージメント指標に加算される"},
+        {title:"知らないと損！補助金活用でリノベ費用を...",success_factors:["「知らないと損」という冒頭フックで開封率を高めた","補助金という具体的な金銭メリットで保存・シェアを誘発","専門情報を分かりやすく図解し信頼性を高めている"],key_factor:"金銭的メリットの訴求",key_reason:"費用削減は最も普遍的な関心事であり、補助金情報は保存・拡散率が高い"},
+        {title:"理想の間取りチェックリスト10選",success_factors:["チェックリスト形式が保存を強く促すフォーマット","自分ごと化しやすく幅広いフォロワーに刺さるテーマ","シリーズ化の余地があり次回投稿への期待感を持たせる"],key_factor:"チェックリスト形式の保存誘発力",key_reason:"チェックリスト・まとめ系は保存率が最も高いフォーマットのひとつ"}
+      ],
+      feed_worst3:[
+        {title:"新年のご挨拶",fail_factors:["季節の挨拶はエンゲージメントが取りにくく保存もされない","ビジュアルに情報量が少なくスクロールで飛ばされやすい","フォロワー以外への拡散性がほぼない"],key_factor:"拡散・保存につながらない挨拶投稿",key_reason:"挨拶投稿は既存フォロワーへの印象維持にはなるが、新規リーチには貢献しにくい"},
+        {title:"スタッフ日常ブログ的な投稿",fail_factors:["情報価値が低くターゲット層の関心を引きにくい","ハッシュタグが日常系で拡散対象がズレている","ブランドとの関連性が薄く世界観を損なっている"],key_factor:"ターゲット関心とのズレ",key_reason:"SNSでは投稿ごとに「ユーザーにとっての価値」を問われるため、日常系は競合に負けやすい"},
+        {title:"お知らせ・キャンペーン告知のみ",fail_factors:["一方的な告知でユーザーへの価値提供がない","ビジュアルがテキスト過多で視認性が低い","保存・シェアのモチベーションがない"],key_factor:"価値提供のない広告的投稿",key_reason:"フィードはユーザーが自発的に選択する空間であり、広告的投稿は避けられやすい"}
+      ],
+      feed_competitor:{account_url:"https://www.instagram.com/interior_reform/",genre:"インテリア・リノベーション",similar_points:"施工事例とノウハウ系コンテンツの組み合わせ",growth_reason:"補助金・費用系の情報投稿を月2〜3本配置し保存率を高め、アルゴリズム評価を底上げしている",apply_points:"補助金・節約情報を定期コンテンツとして固定化する、カルーセル投稿の比率を全体の50%以上に高める"}
+    }
+  };
+}
+function updateApiKeyStatus(){
+  const key=getApiKey();
+  const el=document.getElementById('apiKeyStatus');
+  if(!key){el.textContent='未入力';el.style.color='var(--text-muted)';}
+  else if(!key.startsWith('sk-ant-')){el.textContent='⚠️ 形式が違います';el.style.color='var(--bad)';}
+  else{el.textContent='✅ 設定済み';el.style.color='var(--good)';}
+}
 ['prev','curr'].forEach(type=>{
   const dz=document.getElementById('drop_'+type);
   dz.addEventListener('dragover',e=>{e.preventDefault();dz.classList.add('drag-over')});
@@ -196,6 +364,7 @@ function handleFile(file,type){
       }
       updatePreview();checkReady();
       document.getElementById('kpiInputCard').style.display='block';
+      document.getElementById('competitorCard').style.display='block';
       refreshKpiCard();
     }catch(err){alert('読み込み失敗: '+err.message)}
   };
@@ -231,6 +400,7 @@ function parseWorkbook(wb){
     d.feed_avg_eng=d.eng_feed>0&&d.feed_count>0?Math.round(d.eng_feed/d.feed_count):Math.round(rows.reduce((s,r)=>s+(r['ENG数']||0),0)/rows.length);
     // 保存数合計（ホーム-推移データにないのでここから取得）
     d.feed_save_total=rows.reduce((s,r)=>s+(r['保存数']||0),0);
+    d.feed_posts=rows.map(r=>({title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||'',save:r['保存数']||0,view:r['ビュー数']||0}));
     const sorted=[...rows].sort((a,b)=>(b['リーチ数']||0)-(a['リーチ数']||0));
     d.feed_top3=sorted.slice(0,3).map((r,i)=>({rank:i+1,title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||''}));
     d.feed_worst3=sorted.slice(-3).reverse().map((r,i)=>({rank:i+1,title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||''}));
@@ -242,6 +412,7 @@ function parseWorkbook(wb){
     d.reel_avg_reach=d.reach_reel>0&&d.reel_count>0?Math.round(d.reach_reel/d.reel_count):Math.round(rows.reduce((s,r)=>s+(r['リーチ数']||0),0)/rows.length);
     d.reel_avg_eng=d.eng_reel>0&&d.reel_count>0?Math.round(d.eng_reel/d.reel_count):Math.round(rows.reduce((s,r)=>s+(r['ENG数']||0),0)/rows.length);
     d.reel_save_total=rows.reduce((s,r)=>s+(r['保存数']||0),0);
+    d.reel_posts=rows.map(r=>({title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||'',save:r['保存数']||0,view:r['ビュー数']||0}));
     const sorted=[...rows].sort((a,b)=>(b['リーチ数']||0)-(a['リーチ数']||0));
     d.reel_top3=sorted.slice(0,3).map((r,i)=>({rank:i+1,title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||''}));
     d.reel_worst3=sorted.length>=3?sorted.slice(-3).reverse().map((r,i)=>({rank:i+1,title:(r['投稿タイトル']||'').substring(0,30),reach:r['リーチ数']||0,eng:r['ENG数']||0,eng_rate:r['ENG率(%)']||r['ENG率']||''})):[];
@@ -384,6 +555,8 @@ function buildPrompt(){
   const client=document.getElementById('client').value||'クライアント';
   const month=document.getElementById('month').value||base?.month_label||'当月';
   const strategy=document.getElementById('follow_strategy').value;
+  const competitorReel=document.getElementById('competitor_reel').value;
+  const competitorFeed=document.getElementById('competitor_feed').value;
   const reelTopText=base?.reel_no_data?'  （当月リール投稿なし）':(base?.reel_top3||[]).map((x,i)=>`  TOP${i+1}：${x.title}... リーチ${x.reach} ENG${x.eng}(${x.eng_rate})`).join('\n');
   const reelWorstText=base?.reel_no_data?'  （当月リール投稿なし）':(base?.reel_worst3||[]).map((x,i)=>`  ワースト${i+1}：${x.title}... リーチ${x.reach} ENG${x.eng}(${x.eng_rate})`).join('\n');
   const feedTopText=(base?.feed_top3||[]).map((x,i)=>`  TOP${i+1}：${x.title}... リーチ${x.reach} ENG${x.eng}(${x.eng_rate})`).join('\n');
@@ -392,7 +565,7 @@ function buildPrompt(){
   const cityText=(base?.top_cities||[]).map(p=>`${p.name}(${p.pct}%)`).join('、');
   const ageText=(base?.age_gender||[]).map(r=>`${r.age}：男${r.male}/女${r.female}`).join('、');
   const d=(pv,cv)=>{if(pv==null||cv==null)return'不明';const v=cv-pv;return(v>=0?'+':'')+Math.round(v)};
-  return`あなたはInstagram運用代行会社SHO-SANのSNS運用担当者です。以下の数値をもとにNotionレポートの考察文章を提案してください。\n\nクライアント：${client}　対象月：${month}\n${strategy?`当月のフォロー施策：${strategy}`:''}\n\n【フォロワー】\n先月：${p?.follower??'不明'}　今月：${c?.follower??'不明'}　差分：${d(p?.follower,c?.follower)}\n新規：先月${p?.new_follower??'不明'} 今月${c?.new_follower??'不明'}　解除：先月${p?.lost_follower??'不明'} 今月${c?.lost_follower??'不明'}\n\n【リーチ・ビュー】\n合計リーチ：先月${p?.reach_total??'不明'} → 今月${c?.reach_total??'不明'}（差分：${d(p?.reach_total,c?.reach_total)}）\n合計ビュー：先月${p?.view_total??'不明'} → 今月${c?.view_total??'不明'}（差分：${d(p?.view_total,c?.view_total)}）\nENG数：先月${p?.eng_total??'不明'} → 今月${c?.eng_total??'不明'}\n\n【リール前月比】\n平均ビュー：先月${p?.reel_avg_view??'不明'} → 今月${c?.reel_avg_view??'不明'}（差分：${d(p?.reel_avg_view,c?.reel_avg_view)}）\n平均リーチ：先月${p?.reel_avg_reach??'不明'} → 今月${c?.reel_avg_reach??'不明'}（差分：${d(p?.reel_avg_reach,c?.reel_avg_reach)}）\n平均ENG：先月${p?.reel_avg_eng??'不明'} → 今月${c?.reel_avg_eng??'不明'}\n今月TOP3：\n${reelTopText}\n今月ワースト3：\n${reelWorstText}\n\n【フィード前月比】\n平均ビュー：先月${p?.feed_avg_view??'不明'} → 今月${c?.feed_avg_view??'不明'}（差分：${d(p?.feed_avg_view,c?.feed_avg_view)}）\n平均リーチ：先月${p?.feed_avg_reach??'不明'} → 今月${c?.feed_avg_reach??'不明'}（差分：${d(p?.feed_avg_reach,c?.feed_avg_reach)}）\n平均ENG：先月${p?.feed_avg_eng??'不明'} → 今月${c?.feed_avg_eng??'不明'}\n今月TOP3：\n${feedTopText}\n今月ワースト3：\n${feedWorstText}\n\n【アクセス】\nプロフィールクリック：先月${p?.profile_click??'不明'} → 今月${c?.profile_click??'不明'}（差分：${d(p?.profile_click,c?.profile_click)}）\nリンククリック：先月${p?.link_click??'不明'} → 今月${c?.link_click??'不明'}\n\n【属性分析】\n性別比率：男性${base?.male_pct??'不明'}% / 女性${base?.female_pct??'不明'}%\n年齢・性別：${ageText||'不明'}\n\n【エリア分析】\n都道府県TOP5：${prefText||'不明'}\n市区町村TOP5：${cityText||'不明'}\n\n以下のJSON形式のみで返答。マークダウン不要。\n{"follower":{"good":["Good要因1（数値引用して具体的に）","Good要因2"],"bad":["Bad要因1","Bad要因2"],"next":["次月施策1","次月施策2","次月施策3"]},"reach":{"comment":"リーチ全体の考察2〜3文（数値を具体的に引用）","good":["Good1","Good2"],"bad":["Bad1","Bad2"],"reel_next":["リール施策1","リール施策2"],"feed_next":["フィード施策1","フィード施策2"]},"access":{"good":["Good1","Good2"],"bad":["Bad1","Bad2"],"next":["施策1","施策2"]},"demographics":{"good":["男女総合 Good要因1（性別・年代・エリアを含め具体的に）","Good要因2"],"bad":["Bad要因1","Bad要因2"],"next":["属性・エリアに基づく次月施策1","施策2"]},"posts":{"reel_top3":[{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}],"reel_worst3":[{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}],"reel_competitor":{"account_url":"参考アカウントURL（同業他社や類似ジャンルの伸びているアカウント）","genre":"競合/類似ジャンル","similar_points":"類似ポイント","growth_reason":"伸びている要因（推測）","apply_points":"自社への転用ポイント"},"feed_top3":[{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}],"feed_worst3":[{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}],"feed_competitor":{"account_url":"参考アカウントURL","genre":"競合/類似ジャンル","similar_points":"類似ポイント","growth_reason":"伸びている要因（推測）","apply_points":"自社への転用ポイント"}}}`;
+  return`あなたはInstagram運用代行会社SHO-SANのSNS運用担当者です。以下の数値をもとにNotionレポートの考察文章を提案してください。\n\nクライアント：${client}　対象月：${month}\n${strategy?`当月のフォロー施策：${strategy}`:''}\n\n【フォロワー】\n先月：${p?.follower??'不明'}　今月：${c?.follower??'不明'}　差分：${d(p?.follower,c?.follower)}\n新規：先月${p?.new_follower??'不明'} 今月${c?.new_follower??'不明'}　解除：先月${p?.lost_follower??'不明'} 今月${c?.lost_follower??'不明'}\n\n【リーチ・ビュー】\n合計リーチ：先月${p?.reach_total??'不明'} → 今月${c?.reach_total??'不明'}（差分：${d(p?.reach_total,c?.reach_total)}）\n合計ビュー：先月${p?.view_total??'不明'} → 今月${c?.view_total??'不明'}（差分：${d(p?.view_total,c?.view_total)}）\nENG数：先月${p?.eng_total??'不明'} → 今月${c?.eng_total??'不明'}\n\n【リール前月比】\n平均ビュー：先月${p?.reel_avg_view??'不明'} → 今月${c?.reel_avg_view??'不明'}（差分：${d(p?.reel_avg_view,c?.reel_avg_view)}）\n平均リーチ：先月${p?.reel_avg_reach??'不明'} → 今月${c?.reel_avg_reach??'不明'}（差分：${d(p?.reel_avg_reach,c?.reel_avg_reach)}）\n平均ENG：先月${p?.reel_avg_eng??'不明'} → 今月${c?.reel_avg_eng??'不明'}\n今月TOP3：\n${reelTopText}\n今月ワースト3：\n${reelWorstText}\n\n【フィード前月比】\n平均ビュー：先月${p?.feed_avg_view??'不明'} → 今月${c?.feed_avg_view??'不明'}（差分：${d(p?.feed_avg_view,c?.feed_avg_view)}）\n平均リーチ：先月${p?.feed_avg_reach??'不明'} → 今月${c?.feed_avg_reach??'不明'}（差分：${d(p?.feed_avg_reach,c?.feed_avg_reach)}）\n平均ENG：先月${p?.feed_avg_eng??'不明'} → 今月${c?.feed_avg_eng??'不明'}\n今月TOP3：\n${feedTopText}\n今月ワースト3：\n${feedWorstText}\n\n【アクセス】\nプロフィールクリック：先月${p?.profile_click??'不明'} → 今月${c?.profile_click??'不明'}（差分：${d(p?.profile_click,c?.profile_click)}）\nリンククリック：先月${p?.link_click??'不明'} → 今月${c?.link_click??'不明'}\n\n【属性分析】\n性別比率：男性${base?.male_pct??'不明'}% / 女性${base?.female_pct??'不明'}%\n年齢・性別：${ageText||'不明'}\n\n【エリア分析】\n都道府県TOP5：${prefText||'不明'}\n市区町村TOP5：${cityText||'不明'}\n\n${competitorReel?`【参考他社情報（リール用）】\n以下の参考他社情報をもとにreel_competitorの参考他社事例を分析してください。\n${competitorReel}\n\n`:''}${competitorFeed?`【参考他社情報（フィード用）】\n以下の参考他社情報をもとにfeed_competitorの参考他社事例を分析してください。\n${competitorFeed}\n\n`:''}【文体ルール】全ての考察・施策テキストは以下の文体に統一すること。\n・「〜している」「〜と考えられる」「〜が見られる」「〜の傾向がある」「〜が課題」などのレポート文体を使用\n・「〜です」「〜ます」は絶対に使用しない\n・体言止め・名詞止めも可（例：「リーチ拡大の余地あり」「施策効果が顕著」）\n・箇条書き1項目は1〜2文で完結させ、数値を必ず引用すること\n\n以下のJSON形式のみで返答。マークダウン不要。\n{"area":{"good":["エリア観点のGood要因1（都道府県・市区町村データを具体的に引用）","Good要因2"],"bad":["エリア観点のBad要因1","Bad要因2"],"next":["エリアに基づく次月施策1","施策2","施策3"]},"follower":{"good":["Good要因1（数値引用して具体的に）","Good要因2"],"bad":["Bad要因1","Bad要因2"],"next":["次月施策1","次月施策2","次月施策3"]},"reach":{"comment":"リーチ全体の考察2〜3文（数値を具体的に引用）","good":["Good1","Good2"],"bad":["Bad1","Bad2"],"reel_next":["リール施策1","リール施策2"],"feed_next":["フィード施策1","フィード施策2"]},"access":{"good":["Good1","Good2"],"bad":["Bad1","Bad2"],"next":["施策1","施策2"]},"demographics":{"good":["男女総合 Good要因1（性別・年代・エリアを含め具体的に）","Good要因2"],"bad":["Bad要因1","Bad要因2"],"next":["属性・エリアに基づく次月施策1","施策2"]},"posts":{"reel_top3":[{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}],"reel_worst3":[{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}],"reel_competitor":{"account_url":"参考アカウントURL（同業他社や類似ジャンルの伸びているアカウント）","genre":"競合/類似ジャンル","similar_points":"類似ポイント","growth_reason":"伸びている要因（推測）","apply_points":"自社への転用ポイント"},"feed_top3":[{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","success_factors":["成功要因①","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}],"feed_worst3":[{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"},{"title":"タイトル","fail_factors":["失敗要因①","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}],"feed_competitor":{"account_url":"参考アカウントURL","genre":"競合/類似ジャンル","similar_points":"類似ポイント","growth_reason":"伸びている要因（推測）","apply_points":"自社への転用ポイント"}}}`;
 }
 function safeJsonParse(raw) {
   var cleaned = raw.replace(/```json|```/g, '').trim();
@@ -432,11 +605,20 @@ async function generateReport(){
   btn.disabled=true;btn.textContent='⏳ 生成中...';
   const kpiHtml=buildKpiCard();
   output.innerHTML=`<div id="kpi-card-container">${kpiHtml}</div><div class="loading-card fade-in"><div class="spinner"></div><p class="loading-text">AIがレポート文章を生成しています...</p></div>`;
+  const apiKey=getApiKey();
   try{
-    const response=await fetch("https://api.anthropic.com/v1/messages",{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,messages:[{role:'user',content:buildPrompt()}]})});
-    const d=await response.json();
-    const raw=(d.content||[]).map(b=>b.text||'').join('');
-    const result=safeJsonParse(raw);
+    let result;
+    if(!apiKey){
+      await new Promise(r=>setTimeout(r,1200));
+      result=getDemoResult();
+      const lc=document.querySelector('.loading-card');if(lc)lc.innerHTML='<div style="font-size:11px;color:var(--accent3);font-weight:700">⚡ デモモード（APIキーなし）で生成しました</div>';
+      setTimeout(()=>{const lc2=document.querySelector('.loading-card');if(lc2)lc2.remove();},2000);
+    }else{
+      const response=await fetch("https://api.anthropic.com/v1/messages",{method:'POST',headers:{'Content-Type':'application/json','x-api-key':apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,messages:[{role:'user',content:buildPrompt()}]})});
+      const d=await response.json();
+      const raw=(d.content||[]).map(b=>b.text||'').join('');
+      result=safeJsonParse(raw);
+    }
     renderResult(result);
   }catch(e){
     const lc=document.querySelector('.loading-card');if(lc)lc.remove();
@@ -465,9 +647,9 @@ function renderResult(r){
       + '</div></div>';
   }
 
-  // 投稿ごとの画像・URL管理
-  var postImages = {};
-  var postUrls = {};
+  // 投稿ごとの画像・URL管理（グローバル変数を使用）
+  postImages = {};
+  postUrls = {};
 
   function postId(mediaType, rank, isTop) {
     return mediaType + '_' + (isTop ? 'top' : 'worst') + '_' + rank;
@@ -495,9 +677,10 @@ function renderResult(r){
       + '<div style="font-size:10px;color:var(--accent);font-weight:700;margin-bottom:6px">📸 スクショ＆URL入力</div>'
       + '<input type="text" placeholder="投稿のURL（任意）" class="post-url-input" data-pid="' + pid + '" style="width:100%;background:var(--surface);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:5px 8px;outline:none;margin-bottom:8px"/>'
       + '<div id="screenshots_' + pid + '" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"></div>'
+      + '<div style="font-size:10px;color:var(--text-muted);margin-bottom:6px;padding:4px 6px;background:rgba(192,132,252,.06);border-radius:5px">💡 パネルを開いた状態で Ctrl+V を押すと画像を貼り付けられます</div>'
       + '<label style="display:flex;align-items:center;gap:6px;cursor:pointer;padding:6px 10px;background:var(--surface2);border-radius:6px;border:1px solid var(--border);font-size:11px;color:var(--text-muted);margin-bottom:8px">'
       + '📎 スクショを追加（何枚でもOK）'
-      + '<input type="file" accept="image/*" multiple class="post-file-input" data-pid="' + pid + '" style="display:none"/>'
+      + '<input type="file" accept="image/*" multiple style="display:none" onchange="addScreenshots(\'' + pid + '\', this.files); this.value=\'\'"/>'
       + '</label>'
       + '<button class="regen-btn" data-pid="' + pid + '" data-media="' + mediaType + '" data-idx="' + i + '" data-type="' + type + '" style="width:100%;background:linear-gradient(135deg,var(--accent),var(--accent2));border:none;border-radius:7px;color:white;font-size:11px;font-weight:700;padding:8px;cursor:pointer">🔍 画像を見て考察を再生成</button>'
       + '</div>';
@@ -513,110 +696,70 @@ function renderResult(r){
       + '</div>';
   }
 
-  function addScreenshots(pid, files) {
-    if (!postImages[pid]) postImages[pid] = [];
-    var container = document.getElementById('screenshots_' + pid);
-    Array.from(files).forEach(function(file) {
-      var reader = new FileReader();
-      reader.onload = function(e) {
-        var b64 = e.target.result.split(',')[1];
-        postImages[pid].push({base64: b64, type: file.type});
-        var img = document.createElement('img');
-        img.src = e.target.result;
-        img.style.cssText = 'width:60px;height:60px;object-fit:cover;border-radius:4px;border:1px solid var(--border)';
-        container.appendChild(img);
-      };
-      reader.readAsDataURL(file);
-    });
+  function mediaCompareTable(pData, cData, type) {
+    var isReel = type === 'reel';
+    var rows = [
+      {label:'平均ビュー',   pv: isReel ? pData?.reel_avg_view  : pData?.feed_avg_view,  cv: isReel ? cData?.reel_avg_view  : cData?.feed_avg_view},
+      {label:'平均リーチ',   pv: isReel ? pData?.reel_avg_reach : pData?.feed_avg_reach, cv: isReel ? cData?.reel_avg_reach : cData?.feed_avg_reach},
+      {label:'平均ENG',      pv: isReel ? pData?.reel_avg_eng   : pData?.feed_avg_eng,   cv: isReel ? cData?.reel_avg_eng   : cData?.feed_avg_eng},
+      {label:'合計保存数',   pv: isReel ? pData?.reel_save_total: pData?.feed_save_total, cv: isReel ? cData?.reel_save_total: cData?.feed_save_total},
+    ];
+    var rowsHtml = rows.map(function(row) {
+      var pvStr = row.pv != null ? Number(row.pv).toLocaleString() : '-';
+      var cvStr = row.cv != null ? Number(row.cv).toLocaleString() : '-';
+      var dCls = diffClass(row.pv, row.cv);
+      var dStr = diffStr(row.pv, row.cv);
+      return '<tr><td class="row-label">' + row.label + '</td>'
+        + '<td class="val" style="color:var(--text-muted)">' + pvStr + '</td>'
+        + '<td class="val">' + cvStr + '</td>'
+        + '<td class="diff ' + dCls + '">' + dStr + '</td></tr>';
+    }).join('');
+    return '<div style="margin-bottom:18px;padding:14px;background:var(--surface2);border-radius:10px;border:1px solid var(--border)">'
+      + '<div style="font-size:10px;font-weight:700;color:var(--accent3);margin-bottom:10px;letter-spacing:.08em">① 前月比</div>'
+      + '<table class="numbers-table"><thead><tr><th>項目</th><th style="text-align:right">先月</th><th style="text-align:right">今月</th><th style="text-align:right">差分</th></tr></thead>'
+      + '<tbody>' + rowsHtml + '</tbody></table></div>';
   }
 
-  async function regenPostAnalysis(pid, mediaType, idx, type) {
-    var btn = document.querySelector('.regen-btn[data-pid="' + pid + '"]');
-    var origText = btn.textContent;
-    btn.textContent = '⏳ 生成中...'; btn.disabled = true;
-
-    var images = postImages[pid] || [];
-    var url = postUrls[pid] || '';
-    var isTop = type === 'top';
-    var label = isTop ? 'TOP' + (idx+1) : 'ワースト' + (idx+1);
-    var mediaLabel = mediaType === 'reel' ? 'リール' : 'フィード';
-    var base = data.curr || data.prev;
-    var srcList = isTop
-      ? (mediaType === 'reel' ? (base && base.reel_top3) : (base && base.feed_top3))
-      : (mediaType === 'reel' ? (base && base.reel_worst3) : (base && base.feed_worst3));
-    var postData = (srcList && srcList[idx]) ? srcList[idx] : {};
-
-    var msgContent = [{
-      type: 'text',
-      text: 'あなたはSNS運用のプロです。以下の' + mediaLabel + '投稿（' + label + '）のスクリーンショットを見て、' + (isTop ? '成功' : '失敗') + '要因を分析してください。\n\n'
-        + '投稿タイトル：' + (postData.title||'不明') + '\nリーチ数：' + (postData.reach||'不明') + '\nENG数：' + (postData.eng||'不明') + '\nENG率：' + (postData.eng_rate||'不明') + '\n'
-        + (url ? 'URL：' + url + '\n' : '')
-        + '\n添付画像はテロップごとのスクリーンショットです。動画の流れ・デザイン・テキストを読み取って具体的に分析してください。\n\n'
-        + '以下のJSON形式のみで返答（マークダウン不要）：\n'
-        + (isTop
-          ? '{"success_factors":["成功要因①（画像から具体的に）","成功要因②","成功要因③"],"key_factor":"重要要因","key_reason":"理由"}'
-          : '{"fail_factors":["失敗要因①（画像から具体的に）","失敗要因②","失敗要因③"],"key_factor":"重要要因","key_reason":"理由"}')
-    }];
-    images.forEach(function(img) {
-      msgContent.push({type: 'image', source: {type: 'base64', media_type: img.type, data: img.base64}});
-    });
-
-    try {
-      var res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({model: 'claude-sonnet-4-20250514', max_tokens: 1000, messages: [{role: 'user', content: msgContent}]})
-      });
-      var d = await res.json();
-      var raw = (d.content||[]).map(function(b){return b.text||'';}).join('');
-      var result = safeJsonParse(raw);
-      var factorsEl = document.getElementById('post_factors_' + pid);
-      var nums = ['①','②','③'];
-      var isTopR = type === 'top';
-      var factorLabelR = isTopR ? '＜成功要因＞' : '＜失敗要因＞';
-      var factorsR = isTopR ? (result.success_factors||[]) : (result.fail_factors||[]);
-      var colorR = isTopR ? 'var(--accent)' : 'var(--bad)';
-      factorsEl.innerHTML = '<div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:4px">✅ 画像を見て再生成済み</div>'
-        + '<div style="font-size:11px;color:' + colorR + ';font-weight:700;margin-bottom:4px">' + factorLabelR + '</div>'
-        + factorsR.map(function(f,fi){ return '<div style="font-size:12px;margin-bottom:3px;padding-left:8px">' + nums[fi] + '：' + f + '</div>'; }).join('')
-        + '<div style="margin-top:8px;padding:6px 10px;background:var(--bg);border-radius:6px">'
-        + '<div style="font-size:10px;color:var(--accent3);font-weight:700;margin-bottom:2px">＜重要要因＞</div>'
-        + '<div style="font-size:12px">' + (result.key_factor||'') + '</div>'
-        + '<div style="font-size:11px;color:var(--text-muted);margin-top:3px">' + (result.key_reason||'') + '</div>'
-        + '</div>';
-      btn.textContent = '✅ 再生成完了';
-    } catch(e) {
-      btn.textContent = '⚠️ エラー';
-      console.error(e);
-    } finally {
-      btn.disabled = false;
-      setTimeout(function(){ if(btn.textContent !== '✅ 再生成完了') btn.textContent = origText; }, 3000);
-    }
-  }
-
+  var sortCtrl = function(mediaType) {
+    return '<div style="display:flex;align-items:center;gap:8px;margin-bottom:14px;padding:8px 12px;background:var(--surface2);border-radius:8px;border:1px solid var(--border)">'
+      +'<span style="font-size:10px;color:var(--text-muted);font-weight:700;white-space:nowrap">② 並び替え</span>'
+      +'<select onchange="updatePostsList(\''+mediaType+'\',this.value)" style="background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);font-size:11px;padding:4px 8px;outline:none;cursor:pointer">'
+      +'<option value="reach">リーチ数ベース（デフォルト）</option>'
+      +'<option value="save">保存数ベース</option>'
+      +'<option value="view">ビュー数ベース</option>'
+      +'</select></div>';
+  };
 
   var reelHtml = '';
   if (r.posts && (r.posts.reel_top3 && r.posts.reel_top3.length || (data.curr||data.prev) && (data.curr||data.prev).reel_no_data)) {
-    var reelBody = '';
+    var reelBody = mediaCompareTable(data.prev, data.curr, 'reel');
+    var reelPostsInner = '';
     if ((data.curr||data.prev) && (data.curr||data.prev).reel_no_data) {
-      reelBody = '<div style="padding:16px;background:var(--surface2);border-radius:8px;text-align:center;color:var(--text-muted);font-size:13px">📭 当月はリール投稿がありませんでした</div>';
+      reelPostsInner = '<div style="padding:16px;background:var(--surface2);border-radius:8px;text-align:center;color:var(--text-muted);font-size:13px">📭 当月はリール投稿がありませんでした</div>';
     } else {
-      reelBody += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
+      reelPostsInner += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
         + (r.posts.reel_top3||[]).map(function(p,i){ return postCard(p,i,'top','reel'); }).join('') + '</div>';
-      reelBody += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
+      reelPostsInner += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
         + (r.posts.reel_worst3||[]).map(function(p,i){ return postCard(p,i,'worst','reel'); }).join('') + '</div>';
-      reelBody += competitorCard(r.posts && r.posts.reel_competitor, 'リール');
     }
+    _originalPostsHtml.reel = reelPostsInner;
+    reelBody += sortCtrl('reel');
+    reelBody += '<div id="reel_posts_list">' + reelPostsInner + '</div>';
+    reelBody += competitorCard(r.posts && r.posts.reel_competitor, 'リール');
     reelHtml = '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> 🎬 リール TOP3 / ワースト3 分析</h3><button class="copy-btn" onclick="copySection(\'sec_reel_posts\')">コピー</button></div><div class="result-card-body" id="sec_reel_posts">' + reelBody + '</div></div>';
   }
 
   var feedHtml = '';
   if (r.posts && r.posts.feed_top3 && r.posts.feed_top3.length) {
-    var feedBody = '';
-    feedBody += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
+    var feedBody = mediaCompareTable(data.prev, data.curr, 'feed');
+    var feedPostsInner = '';
+    feedPostsInner += '<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3 成功要因</div>'
       + (r.posts.feed_top3||[]).map(function(p,i){ return postCard(p,i,'top','feed'); }).join('') + '</div>';
-    feedBody += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
+    feedPostsInner += '<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3 失敗要因</div>'
       + (r.posts.feed_worst3||[]).map(function(p,i){ return postCard(p,i,'worst','feed'); }).join('') + '</div>';
+    _originalPostsHtml.feed = feedPostsInner;
+    feedBody += sortCtrl('feed');
+    feedBody += '<div id="feed_posts_list">' + feedPostsInner + '</div>';
     feedBody += competitorCard(r.posts && r.posts.feed_competitor, 'フィード');
     feedHtml = '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> 🖼 フィード TOP3 / ワースト3 分析</h3><button class="copy-btn" onclick="copySection(\'sec_feed_posts\')">コピー</button></div><div class="result-card-body" id="sec_feed_posts">' + feedBody + '</div></div>';
   }
@@ -627,7 +770,8 @@ function renderResult(r){
   var ageRowsFemale = '';
   var prevAge = (prevD && prevD.age_gender) || [];
   var currAge = (currD && currD.age_gender) || [];
-  var ages = Array.from(new Set([...prevAge.map(function(x){return x.age;}), ...currAge.map(function(x){return x.age;})]));
+  var ages = Array.from(new Set([...prevAge.map(function(x){return x.age;}), ...currAge.map(function(x){return x.age;})])).filter(function(a){return /^\d{2}/.test(a) && parseInt(a)>=25;}).sort(function(a,b){return parseInt(a)-parseInt(b);}).slice(0,3);
+  var totalMalePrev=0,totalMaleCurr=0,totalFemalePrev=0,totalFemaleCurr=0;
   ages.forEach(function(age) {
     var p = prevAge.find(function(x){return x.age===age;}) || {male:null,female:null};
     var c = currAge.find(function(x){return x.age===age;}) || {male:null,female:null};
@@ -639,7 +783,20 @@ function renderResult(r){
       + '<td class="val">' + (p.female!=null?p.female:'-') + '</td>'
       + '<td class="val">' + (c.female!=null?c.female:'-') + '</td>'
       + '<td class="diff ' + diffClass(p.female,c.female) + '">' + diffStr(p.female,c.female) + '</td></tr>';
+    if(p.male!=null)totalMalePrev+=p.male;
+    if(c.male!=null)totalMaleCurr+=c.male;
+    if(p.female!=null)totalFemalePrev+=p.female;
+    if(c.female!=null)totalFemaleCurr+=c.female;
   });
+  var totalStyle='font-weight:700;border-top:2px solid var(--border)';
+  ageRowsMale += '<tr style="' + totalStyle + '"><td class="row-label" style="font-weight:700">合計</td>'
+    + '<td class="val">' + (totalMalePrev||'-') + '</td>'
+    + '<td class="val">' + (totalMaleCurr||'-') + '</td>'
+    + '<td class="diff ' + diffClass(totalMalePrev,totalMaleCurr) + '">' + diffStr(totalMalePrev,totalMaleCurr) + '</td></tr>';
+  ageRowsFemale += '<tr style="' + totalStyle + '"><td class="row-label" style="font-weight:700">合計</td>'
+    + '<td class="val">' + (totalFemalePrev||'-') + '</td>'
+    + '<td class="val">' + (totalFemaleCurr||'-') + '</td>'
+    + '<td class="diff ' + diffClass(totalFemalePrev,totalFemaleCurr) + '">' + diffStr(totalFemalePrev,totalFemaleCurr) + '</td></tr>';
 
   var prefRows = ((base && base.top_prefectures)||[]).map(function(p){ return '<tr><td class="row-label">' + p.name + '</td><td class="val">' + p.pct + '%</td></tr>'; }).join('');
   var cityRows = ((base && base.top_cities)||[]).map(function(p){ return '<tr><td class="row-label">' + p.name + '</td><td class="val">' + p.pct + '%</td></tr>'; }).join('');
@@ -663,6 +820,11 @@ function renderResult(r){
     + '<div style="margin-bottom:14px"><div style="font-size:10px;color:var(--accent);font-weight:700;margin-bottom:8px">■ エリア（都道府県TOP5）</div><table class="numbers-table"><thead><tr><th>都道府県</th><th style="text-align:right">比率</th></tr></thead><tbody>' + prefRows + '</tbody></table></div>'
     + '<div style="margin-bottom:14px"><div style="font-size:10px;color:var(--accent);font-weight:700;margin-bottom:8px">■ 市区町村TOP5</div><table class="numbers-table"><thead><tr><th>市区町村</th><th style="text-align:right">比率</th></tr></thead><tbody>' + cityRows + '</tbody></table></div>'
     + demoGoodHtml
+    + (r.area ? '<div style="margin-top:18px;padding-top:16px;border-top:1px solid var(--border)"><div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:12px;display:flex;align-items:center;gap:6px"><span style="display:inline-block;width:3px;height:13px;background:linear-gradient(180deg,var(--accent),var(--accent2));border-radius:2px"></span>📍 エリア分析</div>'
+      + '<div style="margin-bottom:12px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:5px">✅ GOOD</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(r.area.good) + '</ul></div>'
+      + '<div style="margin-bottom:12px"><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:5px">⚠️ BAD</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(r.area.bad) + '</ul></div>'
+      + '<div><div style="font-size:10px;color:var(--accent3);font-weight:700;margin-bottom:5px">📌 次月の対策</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(r.area.next) + '</ul></div>'
+      + '</div>' : '')
     + '</div></div>'
     + '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> リーチ分析 ― 考察</h3><button class="copy-btn" onclick="copySection(\'sec_reach\')">コピー</button></div><div class="result-card-body" id="sec_reach">'
     + (ra.comment ? '<div style="margin-bottom:12px;padding:10px 13px;background:var(--surface2);border-radius:8px;border-left:3px solid var(--accent3);font-size:13px;line-height:1.9">' + ra.comment + '</div>' : '')
@@ -674,6 +836,42 @@ function renderResult(r){
     + feedHtml
     + '<div class="result-card fade-in"><div class="result-card-header"><h3><span class="tag tag-ai">AI</span> アクセス＆クリック 分析</h3><button class="copy-btn" onclick="copySection(\'sec_access\')">コピー</button></div><div class="result-card-body" id="sec_access"><div style="margin-bottom:12px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:5px">✅ GOOD</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(aa.good) + '</ul></div><div style="margin-bottom:12px"><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:5px">⚠️ BAD</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(aa.bad) + '</ul></div><div><div style="font-size:10px;color:var(--accent3);font-weight:700;margin-bottom:5px">📌 次月の対策</div><ul style="padding-left:18px;line-height:1.9;font-size:13px">' + li(aa.next) + '</ul></div></div></div>'
   );
+}
+
+var _originalPostsHtml={reel:'',feed:''};
+
+function simplePostCard(p,i,type){
+  var isTop=type==='top';
+  var color=isTop?'var(--good)':'var(--bad)';
+  var label=isTop?'TOP':'ワースト';
+  return '<div style="padding:12px 14px;background:var(--surface2);border-radius:8px;margin-bottom:8px;border-left:3px solid '+color+'">'
+    +'<div style="font-size:10px;color:'+color+';font-weight:700;margin-bottom:6px">'+label+(i+1)+'</div>'
+    +'<div style="font-size:12px;margin-bottom:8px;color:var(--text)">'+p.title+'</div>'
+    +'<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--text-muted)">'
+    +'<span>リーチ <b style="color:var(--text);font-family:\'Space Mono\',monospace">'+(p.reach!=null?Number(p.reach).toLocaleString():'-')+'</b></span>'
+    +'<span>ENG率 <b style="color:var(--text)">'+(p.eng_rate||'-')+'</b></span>'
+    +'<span>保存 <b style="color:var(--text);font-family:\'Space Mono\',monospace">'+(p.save!=null?Number(p.save).toLocaleString():'-')+'</b></span>'
+    +'<span>ビュー <b style="color:var(--text);font-family:\'Space Mono\',monospace">'+(p.view!=null?Number(p.view).toLocaleString():'-')+'</b></span>'
+    +'</div></div>';
+}
+
+function updatePostsList(mediaType,sortKey){
+  var listEl=document.getElementById(mediaType+'_posts_list');
+  if(!listEl)return;
+  if(sortKey==='reach'){listEl.innerHTML=_originalPostsHtml[mediaType];return;}
+  var base=data.curr||data.prev;
+  var allPosts=base?(mediaType==='reel'?base.reel_posts:base.feed_posts):null;
+  if(!allPosts||!allPosts.length)return;
+  var keyMap={save:'save',view:'view'};
+  var key=keyMap[sortKey]||'reach';
+  var sorted=[...allPosts].sort(function(a,b){return(b[key]||0)-(a[key]||0);});
+  var top3=sorted.slice(0,3);
+  var worst3=sorted.length>=3?sorted.slice(-3).reverse():sorted.slice().reverse();
+  var html='<div style="margin-bottom:16px"><div style="font-size:10px;color:var(--good);font-weight:700;margin-bottom:8px;letter-spacing:.08em">✅ TOP3</div>'
+    +top3.map(function(p,i){return simplePostCard(p,i,'top');}).join('')+'</div>';
+  html+='<div><div style="font-size:10px;color:var(--bad);font-weight:700;margin-bottom:8px;letter-spacing:.08em">⚠️ ワースト3</div>'
+    +worst3.map(function(p,i){return simplePostCard(p,i,'worst');}).join('')+'</div>';
+  listEl.innerHTML=html;
 }
 
 function copySection(id){
@@ -697,6 +895,41 @@ document.addEventListener('change', function(e) {
     addScreenshots(pid, e.target.files);
   }
 });
+document.addEventListener('paste', function(e) {
+  var items = e.clipboardData && e.clipboardData.items;
+  if (!items) return;
+  var files = [];
+  for (var i = 0; i < items.length; i++) {
+    if (items[i].kind === 'file' && items[i].type.indexOf('image') !== -1) {
+      var f = items[i].getAsFile();
+      if (f) files.push(f);
+    }
+  }
+  if (!files.length) return;
+  var openPanels = [];
+  document.querySelectorAll('[id^="upload_area_"]').forEach(function(el) {
+    if (el.style.display === 'block') openPanels.push(el);
+  });
+  if (!openPanels.length) return;
+  openPanels.forEach(function(el) {
+    var pid = el.id.replace('upload_area_', '');
+    addScreenshots(pid, files);
+  });
+  showPasteHint('✅ ' + files.length + '枚 貼り付け完了');
+});
+function showPasteHint(msg) {
+  var el = document.getElementById('paste-toast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'paste-toast';
+    el.style.cssText = 'position:fixed;bottom:24px;right:24px;background:var(--surface);border:1px solid var(--accent);border-radius:10px;padding:10px 16px;font-size:12px;color:var(--text);z-index:999;transition:opacity .3s';
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.style.opacity = '1';
+  clearTimeout(el._t);
+  el._t = setTimeout(function(){ el.style.opacity = '0'; }, 2500);
+}
 function downloadText() {
   var output = document.getElementById('outputArea');
   if (!output) return;
@@ -724,6 +957,15 @@ function downloadText() {
 }
 
 document.addEventListener('click', function(e) {
+  if (e.target.classList.contains('toggle-upload-btn')) {
+    var targetId = e.target.dataset.target;
+    var area = document.getElementById(targetId);
+    if (area) {
+      var isOpen = area.style.display !== 'none';
+      area.style.display = isOpen ? 'none' : 'block';
+      e.target.textContent = isOpen ? '📸 スクショで再考察' : '▲ 閉じる';
+    }
+  }
   if (e.target.classList.contains('regen-btn')) {
     var pid = e.target.dataset.pid;
     var mediaType = e.target.dataset.media;
